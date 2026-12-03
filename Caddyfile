@@ -1,0 +1,19 @@
+spdarena.online, www.spdarena.online {
+    encode zstd gzip
+    root * /srv
+    try_files {path} /index.html
+    file_server
+}
+
+api.spdarena.online {
+    encode zstd gzip
+    reverse_proxy backend:4000
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options nosniff
+    }
+}
+
+bot.spdarena.online {
+    reverse_proxy bot:8000
+}

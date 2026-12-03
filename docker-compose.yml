@@ -1,0 +1,57 @@
+services:
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+        VITE_TELEGRAM_BOT_URL: ${VITE_TELEGRAM_BOT_URL}
+        VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL}
+    container_name: tournament-frontend
+    restart: "no"
+    volumes:
+      - frontend_dist:/output
+
+  backend:
+    build: ../backend
+    container_name: tournament-backend
+    restart: unless-stopped
+    env_file:
+      - ../backend/.env
+    environment:
+      ADMIN_COOKIE_SECURE: "true"
+      TRUST_PROXY: "1"
+      FRONTEND_BASE_URL: https://spdarena.online
+      FRONTEND_VERIFICATION_ROUTE: https://spdarena.online/verification
+
+  bot:
+    build: ../bot
+    container_name: tournament-bot
+    restart: unless-stopped
+    env_file:
+      - ../bot/.env
+    environment:
+      BACKEND_BASE_URL: http://backend:4000/api/v1/bot
+      PUBLIC_URL: https://bot.spdarena.online
+    depends_on:
+      - backend
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - frontend_dist:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+      - bot
+    restart: unless-stopped
+
+volumes:
+  frontend_dist:
+  caddy_data:
+  caddy_config:
