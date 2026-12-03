@@ -4,7 +4,7 @@ services:
       context: ../frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+        VITE_API_URL: ${VITE_API_URL}
         VITE_TELEGRAM_BOT_URL: ${VITE_TELEGRAM_BOT_URL}
         VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL}
     container_name: tournament-frontend
