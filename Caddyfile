@@ -1,7 +1,12 @@
 spdarena.online, www.spdarena.online {
-    encode zstd gzip
+   encode zstd gzip
     root * /srv
     try_files {path} /index.html
+    header {
+        Content-Security-Policy "default-src 'self'; connect-src 'self' https://api.spdarena.online;"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options nosniff
+    }
     file_server
 }
 
