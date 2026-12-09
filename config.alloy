@@ -1,0 +1,56 @@
+// Grafana Alloy: collects stdout of every container on this server and pushes
+// it to Loki on the logging server. Push URL comes from LOKI_PUSH_URL (deploy/.env).
+
+// 1. Find running containers.
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "15s"
+}
+
+// 2. Turn Docker metadata into Loki labels.
+discovery.relabel "containers" {
+  targets = []
+
+  // container="tournament-backend"
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  // service="backend" (the docker-compose service name)
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// 3. Read the logs.
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  labels        = { host = sys.env("LOG_HOST") }
+  forward_to    = [loki.process.json.receiver]
+}
+
+// 4. Pull "level" out of the backend's Pino JSON lines and make it a label,
+//    so {level="ERROR"} works. Non-JSON lines (Caddy, bot) pass through unchanged.
+loki.process "json" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  forward_to = [loki.write.remote.receiver]
+}
+
+// 5. Send to the logging server over the private network.
+loki.write "remote" {
+  endpoint {
+    url = sys.env("LOKI_PUSH_URL")
+  }
+}

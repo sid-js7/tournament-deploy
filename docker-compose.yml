@@ -1,3 +1,11 @@
+# Local log copy on this server, capped so container logs can never fill the disk
+# (5 files x 20 MB per container). Full history lives on the logging server.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   frontend:
     build:
@@ -9,6 +17,7 @@ services:
         VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL}
     container_name: tournament-frontend
     restart: "no"
+    logging: *default-logging
     volumes:
       - frontend_dist:/output
 
@@ -16,6 +25,7 @@ services:
     build: ../backend
     container_name: tournament-backend
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ../backend/.env
     environment:
@@ -28,6 +38,7 @@ services:
     build: ../bot
     container_name: tournament-bot
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ../bot/.env
     environment:
@@ -50,8 +61,30 @@ services:
       - backend
       - bot
     restart: unless-stopped
+    logging: *default-logging
+
+  # Ships every container's stdout to Loki on the logging server
+  # (log.spdarena.online). Reads logs through the Docker socket; no ports exposed.
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: tournament-alloy
+    command:
+      - run
+      - --storage.path=/var/lib/alloy
+      - /etc/alloy/config.alloy
+    environment:
+      LOKI_PUSH_URL: ${LOKI_PUSH_URL:?set LOKI_PUSH_URL in deploy/.env}
+      LOG_HOST: ${LOG_HOST:-api-server-1}
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Remembers its read position so a restart neither loses nor duplicates logs.
+      - alloy_data:/var/lib/alloy
+    restart: unless-stopped
+    logging: *default-logging
 
 volumes:
   frontend_dist:
   caddy_data:
   caddy_config:
+  alloy_data:
