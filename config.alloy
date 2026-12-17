@@ -64,11 +64,11 @@ loki.write "remote" {
 
 // 6. Read /metrics of the backend and the bot every 15 s. These ports are
 //    reachable only inside this Docker network (Caddy never proxies to them).
-//    If METRICS_PORT is changed in backend/.env or bot/.env, change it here too.
+//    The ports are BACKEND_METRICS_PORT and BOT_METRICS_PORT in deploy/.env.
 prometheus.scrape "apps" {
   targets = [
-    {"__address__" = "backend:9464", "service" = "backend"},
-    {"__address__" = "bot:9465", "service" = "bot"},
+    {"__address__" = "backend:" + sys.env("BACKEND_METRICS_PORT"), "service" = "backend"},
+    {"__address__" = "bot:" + sys.env("BOT_METRICS_PORT"), "service" = "bot"},
   ]
   scrape_interval = "15s"
   forward_to      = [prometheus.remote_write.remote.receiver]

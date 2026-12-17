@@ -1,12 +1,15 @@
-api.graxarena.com {
+# HTTPS in front of the backend and the bot. Every {$NAME} comes from
+# deploy/.env through the caddy service in docker-compose.yml.
+
+{$API_DOMAIN} {
     encode zstd gzip
-    reverse_proxy backend:4000
+    reverse_proxy backend:{$BACKEND_PORT}
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options nosniff
     }
 }
 
-bot.graxarena.com {
-    reverse_proxy bot:8000
+{$BOT_DOMAIN} {
+    reverse_proxy bot:{$BOT_PORT}
 }
