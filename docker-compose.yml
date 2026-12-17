@@ -1,3 +1,12 @@
+# API server: backend + Telegram bot behind Caddy (HTTPS), plus Alloy, which
+# ships logs and metrics to the logging server. The frontend runs on its own
+# server (see ../frontend/docker-compose.yml).
+#
+#   docker compose up -d --build
+#
+# Secrets and per-server settings live in ../backend/.env, ../bot/.env and
+# deploy/.env (LOKI_PUSH_URL, PROMETHEUS_REMOTE_WRITE_URL, LOG_HOST).
+
 # Local log copy on this server, capped so container logs can never fill the disk
 # (5 files x 20 MB per container). Full history lives on the logging server.
 x-logging: &default-logging
@@ -7,22 +16,6 @@ x-logging: &default-logging
     max-file: "5"
 
 services:
-  frontend:
-    build:
-      context: ../frontend
-      dockerfile: Dockerfile
-      args:
-        VITE_API_URL: ${VITE_API_URL}
-        VITE_TELEGRAM_BOT_URL: ${VITE_TELEGRAM_BOT_URL}
-        VITE_SUPPORT_EMAIL: ${VITE_SUPPORT_EMAIL}
-        # Without it the site's CSP blocks match images from S3.
-        VITE_IMAGE_BASE_URL: ${VITE_IMAGE_BASE_URL:?set VITE_IMAGE_BASE_URL in deploy/.env (e.g. https://graxarena.s3.eu-north-1.amazonaws.com)}
-    container_name: tournament-frontend
-    restart: "no"
-    logging: *default-logging
-    volumes:
-      - frontend_dist:/output
-
   backend:
     build: ../backend
     container_name: tournament-backend
@@ -30,11 +23,18 @@ services:
     logging: *default-logging
     env_file:
       - ../backend/.env
+    # Settings tied to this file, the Caddyfile and config.alloy. They override
+    # the .env file, so a copied development .env cannot break production.
     environment:
-      ADMIN_COOKIE_SECURE: "true"
+      # JSON logs for Loki and production checks (secure cookies, PROD_MONGO_URI).
+      NODE_ENV: production
+      # Caddyfile proxies api.graxarena.com to backend:4000.
+      PORT: "4000"
+      # config.alloy reads backend:9464/metrics.
+      METRICS_PORT: "9464"
+      # Caddy is the one proxy in front: req.ip comes from its X-Forwarded-For
+      # (login throttling, rate limits and audit logs need the real client IP).
       TRUST_PROXY: "1"
-      FRONTEND_BASE_URL: https://spdarena.online
-      FRONTEND_VERIFICATION_ROUTE: https://spdarena.online/verification
 
   bot:
     build: ../bot
@@ -44,19 +44,27 @@ services:
     env_file:
       - ../bot/.env
     environment:
+      NODE_ENV: production
+      # Caddyfile proxies bot.graxarena.com to bot:8000.
+      PORT: "8000"
+      # config.alloy reads bot:9465/metrics.
+      METRICS_PORT: "9465"
+      # Straight to the backend over the Docker network, not through Caddy.
       BACKEND_BASE_URL: http://backend:4000/api/v1/bot
-      PUBLIC_URL: https://bot.spdarena.online
     depends_on:
-      - backend
+      backend:
+        # The backend's Dockerfile HEALTHCHECK (/health) must pass first.
+        condition: service_healthy
 
   caddy:
     image: caddy:2-alpine
+    container_name: tournament-caddy
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - frontend_dist:/srv:ro
+      # Certificates live here: keep this volume, or Let's Encrypt rate limits can hit.
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -65,8 +73,9 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  # Ships every container's stdout to Loki on the logging server
-  # (log.spdarena.online). Reads logs through the Docker socket; no ports exposed.
+  # Ships every container's stdout to Loki, and the backend's and bot's
+  # /metrics to Prometheus, both on the logging server (log.spdarena.online).
+  # Reads logs through the Docker socket; no ports exposed.
   alloy:
     image: grafana/alloy:v1.22.0
     container_name: tournament-alloy
@@ -76,6 +85,8 @@ services:
       - /etc/alloy/config.alloy
     environment:
       LOKI_PUSH_URL: ${LOKI_PUSH_URL:?set LOKI_PUSH_URL in deploy/.env}
+      # http://<logging-server-private-IP>:9090/api/v1/write
+      PROMETHEUS_REMOTE_WRITE_URL: ${PROMETHEUS_REMOTE_WRITE_URL:?set PROMETHEUS_REMOTE_WRITE_URL in deploy/.env}
       LOG_HOST: ${LOG_HOST:-api-server-1}
     volumes:
       - ./config.alloy:/etc/alloy/config.alloy:ro
@@ -86,7 +97,6 @@ services:
     logging: *default-logging
 
 volumes:
-  frontend_dist:
   caddy_data:
   caddy_config:
   alloy_data:

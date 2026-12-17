@@ -1,5 +1,8 @@
-// Grafana Alloy: collects stdout of every container on this server and pushes
-// it to Loki on the logging server. Push URL comes from LOKI_PUSH_URL (deploy/.env).
+// Grafana Alloy on the API server:
+//   - Logs: stdout of every container -> Loki on the logging server
+//     (LOKI_PUSH_URL in deploy/.env).
+//   - Metrics: /metrics of backend and bot -> Prometheus on the logging server
+//     (PROMETHEUS_REMOTE_WRITE_URL in deploy/.env). See the end of this file.
 
 // 1. Find running containers.
 discovery.docker "containers" {
@@ -35,7 +38,7 @@ loki.source.docker "containers" {
 }
 
 // 4. Pull "level" out of the backend's Pino JSON lines and make it a label,
-//    so {level="ERROR"} works. Non-JSON lines (Caddy, bot) pass through unchanged.
+//    so {level="ERROR"} works. Non-JSON lines pass through unchanged.
 loki.process "json" {
   stage.json {
     expressions = { level = "level" }
@@ -53,4 +56,30 @@ loki.write "remote" {
   endpoint {
     url = sys.env("LOKI_PUSH_URL")
   }
+}
+
+// ---------------------------------------------------------------------------
+// Metrics
+// ---------------------------------------------------------------------------
+
+// 6. Read /metrics of the backend and the bot every 15 s. These ports are
+//    reachable only inside this Docker network (Caddy never proxies to them).
+//    If METRICS_PORT is changed in backend/.env or bot/.env, change it here too.
+prometheus.scrape "apps" {
+  targets = [
+    {"__address__" = "backend:9464", "service" = "backend"},
+    {"__address__" = "bot:9465", "service" = "bot"},
+  ]
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.remote.receiver]
+}
+
+// 7. Send to Prometheus on the logging server over the private network.
+//    Every series gets host="<LOG_HOST>", like the logs.
+prometheus.remote_write "remote" {
+  endpoint {
+    url = sys.env("PROMETHEUS_REMOTE_WRITE_URL")
+  }
+
+  external_labels = { host = sys.env("LOG_HOST") }
 }

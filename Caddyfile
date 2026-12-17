@@ -1,19 +1,4 @@
-spdarena.online, www.spdarena.online {
-    encode zstd gzip
-    root * /srv
-    try_files {path} /index.html
-    # Content-Security-Policy is set by the <meta> tag that vite.config.js adds to
-    # index.html. A second CSP here would also apply and block Google Fonts.
-    header {
-        X-Frame-Options DENY
-        Referrer-Policy strict-origin-when-cross-origin
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options nosniff
-    }
-    file_server
-}
-
-api.spdarena.online {
+api.graxarena.com {
     encode zstd gzip
     reverse_proxy backend:4000
     header {
@@ -22,6 +7,6 @@ api.spdarena.online {
     }
 }
 
-bot.spdarena.online {
+bot.graxarena.com {
     reverse_proxy bot:8000
 }
