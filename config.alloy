@@ -40,6 +40,14 @@ loki.source.docker "containers" {
 // 4. Pull "level" out of the backend's Pino JSON lines and make it a label,
 //    so {level="ERROR"} works. Non-JSON lines pass through unchanged.
 loki.process "json" {
+  // On a first start Alloy re-reads each container's whole log file. Loki rejects
+  // lines more than 1 h behind the newest one in the same stream ("entry too far
+  // behind"), so skip them here.
+  stage.drop {
+    older_than          = "1h"
+    drop_counter_reason = "too_old"
+  }
+
   stage.json {
     expressions = { level = "level" }
   }

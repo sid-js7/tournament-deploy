@@ -1,13 +1,14 @@
-# API server: backend + Telegram bot behind Caddy (HTTPS), plus Alloy, which
-# ships logs and metrics to the logging server. The frontend runs on its own
-# server (see ../frontend/docker-compose.yml).
+# API server: backend + Telegram bot behind Caddy (HTTPS), their private Redis,
+# plus Alloy, which ships logs and metrics to the logging server. The frontend
+# runs on its own server (see ../frontend/docker-compose.yml).
 #
 #   cp .env.example .env   # then fill it in
 #   docker compose up -d --build
 #
 # Every value comes from an env file; nothing is written here:
-#   deploy/.env       domains, ports, NODE_ENV, proxy and logging addresses
-#                     (shared by this file, the Caddyfile and config.alloy)
+#   deploy/.env       domains, ports, NODE_ENV, Redis, proxy and logging
+#                     addresses (shared by this file, the Caddyfile and
+#                     config.alloy)
 #   ../backend/.env   backend secrets and settings
 #   ../bot/.env       bot secrets and settings
 # Values under `environment:` come from deploy/.env and win over the
@@ -21,7 +22,48 @@ x-logging: &default-logging
     max-size: "20m"
     max-file: "5"
 
+# How the backend and the bot reach the redis service below.
+x-redis-connection: &redis-connection
+  REDIS_HOST: ${REDIS_HOST:?set REDIS_HOST in deploy/.env}
+  REDIS_PORT: ${REDIS_PORT:?set REDIS_PORT in deploy/.env}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/.env}
+
 services:
+  # Job queues, login codes, rate limits and caches of the backend and the bot.
+  # No port is published: only the containers in this file can reach it.
+  redis:
+    image: redis:8-alpine
+    container_name: tournament-redis
+    restart: unless-stopped
+    logging: *default-logging
+    # noeviction: when full, refuse writes; never delete waiting jobs (BullMQ
+    # needs this). appendonly: waiting jobs survive a restart.
+    command:
+      - redis-server
+      - --port
+      - ${REDIS_PORT:?set REDIS_PORT in deploy/.env}
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/.env}
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:?set REDIS_MAXMEMORY in deploy/.env}
+      - --maxmemory-policy
+      - noeviction
+      - --appendonly
+      - "yes"
+    # For the health check; redis-cli reads the password from REDISCLI_AUTH.
+    environment:
+      REDIS_PORT: ${REDIS_PORT:?set REDIS_PORT in deploy/.env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD in deploy/.env}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p $$REDIS_PORT ping | grep -q PONG"]
+      interval: 5m
+      timeout: 5s
+      start_period: 30s
+      start_interval: 2s
+      retries: 3
+
   backend:
     build: ../backend
     container_name: tournament-backend
@@ -34,6 +76,14 @@ services:
       PORT: ${BACKEND_PORT:?set BACKEND_PORT in deploy/.env}
       METRICS_PORT: ${BACKEND_METRICS_PORT:?set BACKEND_METRICS_PORT in deploy/.env}
       TRUST_PROXY: ${TRUST_PROXY:?set TRUST_PROXY in deploy/.env}
+      <<: *redis-connection
+      # Traffic stays inside this Docker network. Both are set so that a hosted
+      # Redis left in ../backend/.env cannot turn TLS on.
+      REDIS_TLS: "false"
+      REDIS_TLS_CA: ""
+    depends_on:
+      redis:
+        condition: service_healthy
 
   bot:
     build: ../bot
@@ -47,6 +97,9 @@ services:
       PORT: ${BOT_PORT:?set BOT_PORT in deploy/.env}
       METRICS_PORT: ${BOT_METRICS_PORT:?set BOT_METRICS_PORT in deploy/.env}
       BACKEND_BASE_URL: ${BACKEND_BASE_URL:?set BACKEND_BASE_URL in deploy/.env}
+      <<: *redis-connection
+      # The bot prefers REDIS_URL, so clear the one in ../bot/.env.
+      REDIS_URL: ""
     depends_on:
       backend:
         # The backend's Dockerfile HEALTHCHECK (/health) must pass first.
@@ -101,6 +154,7 @@ services:
     logging: *default-logging
 
 volumes:
+  redis_data:
   caddy_data:
   caddy_config:
   alloy_data:
